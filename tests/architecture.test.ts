@@ -46,7 +46,7 @@ function sources(dir: string, kind = /\.tsx?$/): Array<{ file: string; text: str
 /** Module specifiers a file imports (static, dynamic and type imports). */
 const specifiers = (text: string) => [...text.matchAll(/\b(?:from|import)\s*\(?\s*["']([^"']+)["']/g)].map((m) => m[1]!);
 
-test("browser suites run in the web checks before the parallel backend tests", () => {
+test("browser suites run in the web checks, isolated from the backend tests", () => {
   const misplaced = sourceFiles("*.test.ts").filter(file =>
     /^(?:modules\/[^/]+\/)?tests\//.test(file)
     && /\b(?:chromium|firefox|webkit)\.launch\s*\(/.test(readFileSync(path.join(ROOT, file), "utf8")));
@@ -133,7 +133,7 @@ test("public routes read content only through the public read layer", () => {
 const OWNERS: Record<string, string> = {
   publications: "publication/", selected_ledger: "publication/", selected_state: "publication/", pool_search: "publication/",
   receipts: "providers/receipts.ts", receipt_attempts: "providers/receipts.ts", embeddings: "providers/embeddings.ts",
-  deliveries: "notify/",
+  deliveries: "notify/", discovery_push_state: "operations/discovery-push-state.ts",
   facts: "events/", fact_articles: "events/", stories: "events/", story_signals: "events/", story_aliases: "events/", story_links: "events/",
   story_digests: "events/", grouping_decisions: "events/", grouping_overrides: "events/", hot_rankings: "events/hot.ts", story_heat_hourly: "events/hot.ts",
   reports: "reports/", report_revisions: "reports/",
