@@ -26,11 +26,14 @@ export const TAG_EN: Record<string, string> = {
 
 /** 主题（topics.json 的 slug）：名字和一句话介绍。 */
 export const TOPIC_EN: Record<string, { name: string; definition: string }> = {
+  codex: { name: "Codex", definition: "OpenAI's coding models and agents across the terminal, desktop and cloud." },
+  "claude-code": { name: "Claude Code", definition: "The development of Anthropic’s coding tool from a terminal assistant to cloud collaboration." },
+  "glm-5-4": { name: "GLM-5.4", definition: "The GLM-5.4 release, API access, open weights and deployment." },
   openai: { name: "OpenAI / ChatGPT", definition: "The latest on GPT models, ChatGPT and Sora, plus OpenAI's strategy and people." },
   anthropic: { name: "Anthropic / Claude", definition: "Claude models, Claude Code and Anthropic's products, research and company news." },
   google: { name: "Google / Gemini", definition: "Gemini models and apps, Google DeepMind research and Google's AI products." },
   deepseek: { name: "DeepSeek", definition: "DeepSeek's model releases, papers, open weights and API changes." },
-  qwen: { name: "Qwen", definition: "Alibaba's Qwen models, the Qwen app and Alibaba Cloud's AI news." },
+  qwen: { name: "Qwen", definition: "Qwen models from flagship to on-device releases, open weights and updates to the Qwen app." },
   kimi: { name: "Moonshot AI / Kimi", definition: "Kimi models and apps from Moonshot AI, and the company's news." },
   minimax: { name: "MiniMax", definition: "MiniMax's models for text, speech, video and images, and its products." },
   zhipu: { name: "Zhipu GLM", definition: "Zhipu AI's GLM models, Z.ai products and company news." },
@@ -51,6 +54,7 @@ export const TOPIC_EN: Record<string, { name: string; definition: string }> = {
   kling: { name: "Kling AI", definition: "Kuaishou's Kling video and image generation models, creative controls and product updates." },
   meituan: { name: "Meituan LongCat", definition: "Meituan's LongCat models, open-source releases and AI in local services and delivery." },
   sensetime: { name: "SenseTime", definition: "SenseTime's SenseNova models, multimodal vision systems and AI compute infrastructure." },
+  sandai: { name: "Sand.ai", definition: "Sand.ai’s MAGI video generation models, inference tools and company news." },
   shengshu: { name: "Shengshu / Vidu", definition: "Shengshu Technology's Vidu video generation models, multi-subject workflows and company news." },
   kunlun: { name: "Kunlun / Skywork", definition: "Kunlun Tech's Skywork models, open-source releases and AI music and video products." },
   xiaohongshu: { name: "Xiaohongshu REDtech", definition: "Xiaohongshu's technical releases in open models, multimodal generation and AI search." },
@@ -88,7 +92,7 @@ export const TOPIC_EN: Record<string, { name: string; definition: string }> = {
   engineering: { name: "Engineering", definition: "Serving, deploying and building with AI models in production." },
   "data-training": { name: "Data & Training", definition: "Training data, training methods and the infrastructure behind new models." },
   safety: { name: "Safety & Alignment", definition: "AI safety, alignment, security and misuse: research and incidents." },
-  mcp: { name: "MCP & Tool Use", definition: "The Model Context Protocol and how models call tools." },
+  mcp: { name: "MCP", definition: "The Model Context Protocol, its specifications, developer tools and integrations." },
   rag: { name: "RAG", definition: "Retrieval-augmented generation: vector databases, document parsing, knowledge bases and grounding." },
   search: { name: "AI Search", definition: "AI search products, deep research tools and web-grounded answering." },
   "model-releases": { name: "Model Releases", definition: "New models and model updates from every lab." },

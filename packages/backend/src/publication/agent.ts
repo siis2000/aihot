@@ -7,7 +7,7 @@
 import { ACCESS, EDITION_WHEN, ITEM_COPY, POLICY, SITE, subjectAfter } from "@aihot/site";
 import { CATEGORIES } from "@aihot/industry/taxonomy";
 import { ENGLISH } from "@aihot/contracts/english";
-import { translator, type Locale } from "@aihot/contracts/i18n";
+import { shownIn, translator, type Locale } from "@aihot/contracts/i18n";
 import { MCP_TOOL_NAMES as T } from "@aihot/contracts/mcp";
 import { REPORT_NAMES, REPORT_NAMES_EN } from "@aihot/contracts/reports";
 import { categoryLabel, isCategoryKey, PUBLIC_API_CATEGORY_KEYS, toPublicApiCategory, type PublicApiCategoryKey } from "@aihot/contracts/taxonomy";
@@ -205,8 +205,8 @@ export function storyAnswer(s: Story, limit: number, via: Via, lang: Locale = "z
     t(`# ${SITE.name} 事件：${s.title}`, `# ${SITE.name} story: ${s.title}`),
     "",
     t(
-      `${s.status === "active" ? "持续更新" : "历史事件"} · ${s.reportCount} 篇报道 · ${s.sourceCount} 个信源 · 首次报道 ${stamp(s.firstReportAt)}（北京时间）`,
-      `${s.status === "active" ? "Developing" : "Past story"} · ${count(s.reportCount, "report", "reports")} · ${count(s.sourceCount, "source", "sources")} · first reported ${stamp(s.firstReportAt)} (${BEIJING_EN})`,
+      `${s.reportCount} 篇报道 · ${s.sourceCount} 个信源 · 首次报道 ${stamp(s.firstReportAt)}（北京时间）`,
+      `${count(s.reportCount, "report", "reports")} · ${count(s.sourceCount, "source", "sources")} · first reported ${stamp(s.firstReportAt)} (${BEIJING_EN})`,
     ),
     t(`事件页：${s.links.aihot}`, `Story page: ${s.links.aihot}`),
   ], data, [
@@ -430,7 +430,7 @@ export function agentGuide(lang: Locale = "zh"): string {
       "- 用 curl 这类命令行工具（加 --compressed 开压缩；Windows 用 curl.exe）；没有命令行时，用你的联网读取工具打开同一地址。",
       "- Use a command-line tool such as curl (add --compressed for compression; curl.exe on Windows); without one, open the same address with your web-reading tool.",
     ),
-    ...(en ? [] : requests).map((line) => `- ${line}`),
+    ...shownIn(lang, requests, (line) => line).map((line) => `- ${t(line)}`),
     t(
       "- "
       + (ACCESS.ratePerMinute ? `同一 IP 每分钟超过约 ${ACCESS.ratePerMinute} 次会收到 429，按 Retry-After 等待；` : "")

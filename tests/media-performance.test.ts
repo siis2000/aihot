@@ -18,7 +18,7 @@ process.env.MODEL_CALLS_ENABLED = "false";
 const { produceImage } = await import("@aihot/backend/media/images");
 const { renderOg, ogEtag, fallbackFontFiles, FALLBACK_FONTS, OG_TEMPLATE_VERSION, ENGLISH_LAYOUT_VERSION, ASCII_WIDTHS, cardText, ems, fitLines, plainEnglish, wrapLines } = await import("@aihot/backend/media/og");
 const { REPO_ROOT } = await import("@aihot/backend/config");
-const { posterEtag, posterText, renderPoster, POSTER_TEMPLATE_VERSION } = await import("@aihot/backend/media/poster");
+const { posterEtag, posterText, posterWaiting, renderPoster, POSTER_TEMPLATE_VERSION } = await import("@aihot/backend/media/poster");
 const { xView } = await import("@aihot/backend/publication/items");
 
 let imageHits = 0;
@@ -235,15 +235,91 @@ test("site media exposes responsive previews and full lightboxes while RSS retai
   assert.ok(single[0]!.url.includes("mode=thumb"));
 });
 
+test("article photo grids reuse thumbnails for large stills while zoom and single images retain their own resolution", () => {
+  const photo = { url: "https://pbs.twimg.com/media/1.jpg", width: 1600, height: 900 };
+  const small = { ...photo, url: "https://pbs.twimg.com/media/2.jpg", width: 600 };
+  const gif = { ...photo, url: "https://pbs.twimg.com/media/3.gif" };
+  const row = { zh_text: null, x_post: { media: [photo, small, gif] } };
+  const [tile, smallTile, animation] = xView(row, false, true)!.media;
+  assert.match(tile!.url, /mode=thumb/);
+  assert.equal(tile!.srcSet, undefined);
+  assert.match(tile!.fullUrl!, /mode=full/);
+  assert.match(smallTile!.url, /mode=reading/);
+  assert.match(animation!.url, /mode=reading/);
+  row.x_post.media = [photo];
+  assert.match(xView(row, false, true)!.media[0]!.url, /mode=reading/);
+});
+
+test("web players retain a lead poster and distinct fallbacks without duplicate media candidates", async () => {
+  const { proxyBodyImages } = await import("@aihot/backend/media/imgproxy");
+  const { load } = await import("cheerio");
+  const source = '<source src="https://example.org/clip.mp4" type="video/mp4">';
+  const player = '<video poster="https://example.org/photo.jpg" autoplay>' + source + source +
+    '<source src="https://example.org/other.webm" type="video/webm"></video>';
+  const body = player + player;
+  const videos = load(proxyBodyImages(body))("video");
+  assert.equal(videos.length, 2);
+  assert.equal(videos.first().attr("loading"), undefined);
+  assert.equal(videos.last().attr("loading"), "lazy");
+  assert.equal(videos.filter("[controls][preload=none][poster]").length, 2);
+  assert.equal(videos.filter("[autoplay]").length, 0);
+  assert.equal(videos.children("source").length, 4);
+  assert.equal(videos.children('[type="video/webm"]').length, 2);
+  assert.doesNotMatch(proxyBodyImages(body, true), /loading="lazy"/);
+});
+
 test("concurrent cold OG and poster requests all succeed with identical cached bytes", async () => {
   const card = { kicker: SITE.name, title: "并发渲染验证", subtitle: "同一图片只生成一次" };
   const cards = await Promise.all(Array.from({ length: 3 }, () => renderOg(card)));
   for (const result of cards) assert.deepEqual(result, cards[0]);
-  assert.equal((await sharp(cards[0]!.png).metadata()).width, 1200);
+  assert.deepEqual(await renderOg(card), cards[0], "a warm share request gets identical bytes and ETag");
+  const { width, height, format } = await sharp(cards[0]!.png).metadata();
+  assert.deepEqual([width, height, format], [1200, 630, "png"]);
   const poster = { url: "https://example.com/items/test", kicker: SITE.name, title: "海报并发验证", summary: null, source: SITE.name, date: "2026-09-28", score: null };
   const posters = await Promise.all(Array.from({ length: 2 }, () => renderPoster(poster)));
   for (const result of posters) assert.deepEqual(result, posters[0]);
   assert.equal((await sharp(posters[0]!.png).metadata()).width, 1080);
+});
+
+test("story posters attribute the new information in a follow-up and skip repeated coverage", async () => {
+  const first = { title: "新一代芯片开始量产", summary: "厂商宣布开始量产，首批推出八层版本。", source: "产业报", publishedAt: "2026-12-27T00:13:00Z" };
+  const next = { ...first, summary: first.summary + "大规模出货前还需通过客户认证。", source: "科技周刊", publishedAt: "2026-12-27T06:45:00Z" };
+  const p = { kind: "story" as const, title: first.title, summary: first.summary + "新一代芯片能效提高。", coverage: "2 篇报道 · 2 个来源",
+    kicker: "热点事件", url: "https://example.com/story/1", date: "2026-12-27", timeline: [first, next] };
+  const text = posterText(p);
+  assert.equal(text.summary, "新一代芯片能效提高。");
+  assert.match(text.timeline!.stamp, /北京时间/);
+  assert.deepEqual(text.timeline!.points.map(r => [r.time, r.source, r.text]), [
+    ["08:13", first.source, first.summary], ["14:45", next.source, "大规模出货前还需通过客户认证。"],
+  ]);
+  const claim = "厂商宣称新一代芯片采用了全新的生产工艺和内存架构并在与前代产品进行对比的内部性能测评中取得了大幅提高且能耗降低一半的成绩";
+  const condition = "但这一成绩只适用于极少数特定工作负载和指定硬件环境且独立测试仍未能复现这一结果。";
+  const qualified = posterText({ ...p, summary: claim + "；" + condition });
+  assert.ok(qualified.summary?.includes("但") && qualified.summary.endsWith("…"), "an unfinished claim must retain the qualification and signal the cut");
+  const duplicate = { ...p, timeline: [first, { ...next, summary: first.summary }] };
+  assert.equal(posterText(duplicate).timeline, undefined);
+  assert.notEqual(posterEtag(p), posterEtag(duplicate));
+  const { png } = await renderPoster(p);
+  assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1080, 1440]);
+});
+
+test("poster timeline fits a long English story, keeps dates across New Year and waits for translated reports", async () => {
+  const first = { title: "Testing starts", summary: null, source: "News", publishedAt: "2026-12-31T15:59:00Z" };
+  const middle = { ...first, title: "Results released", publishedAt: "2026-12-31T16:01:00Z" };
+  const last = { ...first, title: "New orders open", publishedAt: "2026-12-31T19:04:00Z", source: "Industry ".repeat(20) };
+  const p = { kind: "story" as const, lang: "en" as const, title: "New chip ".repeat(50), summary: "Detailed overview ".repeat(40), coverage: "3 reports · 2 sources",
+    kicker: "Story", url: "https://example.com/en/story/1", date: "January 1, 2027", timeline: [first, middle, last] };
+  const text = posterText(p);
+  assert.equal(posterWaiting(p), false);
+  assert.deepEqual(text.timeline!.points.map(r => [r.day, r.time]), [["2026-12-31", "23:59"], ["2027-01-01", "00:01"], ["2027-01-01", "03:04"]]);
+  assert.ok(text.title.split("\n").length <= 3 && text.summary!.split("\n").length <= 3);
+  assert.ok(ems(text.timeline!.points.at(-1)!.source, 400) * 25 <= 728);
+  const pending = { ...p, timeline: [first, { ...last, title: "等待翻译" }] };
+  assert.equal(posterWaiting(pending), true);
+  assert.equal(posterText(pending).timeline, undefined);
+  const dense = { ...p, timeline: [first, { ...middle, title: "Researchers release results from the first independent evaluation" }, last] };
+  assert.deepEqual(posterText(dense).timeline!.points.map(r => r.time), ["23:59", "03:04"], "preserve the endpoints when a row wraps");
+  assert.ok((await renderPoster(p)).png.length > 0);
 });
 
 test("share images take added fonts only from <name>-400/-700.ttf beside Noto Sans SC", () => {
@@ -291,17 +367,22 @@ test("an English card or poster whose words are still Chinese is cut as Chinese,
   const english = cardText({ kicker: "Model Releases", title: "word ".repeat(40), subtitle: "word ".repeat(80), meta: "Source", lang: "en" });
   assert.ok(english.title.endsWith("…") && english.subtitle!.endsWith("…"), "English is cut between words");
   const poster = posterText({ url: "https://example.test/en/items/a", kicker: "Research", title, summary, source: "来源名", date: "November 24, 2026", score: 88, lang: "en" });
-  assert.deepEqual([[...poster.title].length, [...poster.summary!].length, poster.source], [72, 120, "Source: 来源名"]);
+  assert.equal(poster.source, "Source: 来源名");
+  assert.ok(!poster.english && poster.title.endsWith("…") && poster.summary!.endsWith("…"));
+  assert.ok(poster.title.split("\n").every(r => ems(r) * poster.titleSize <= 936));
+  assert.ok(poster.summary!.split("\n").every(r => ems(r, 400) * poster.summarySize <= 936));
+  assert.ok(248 + poster.titleHeight + 40 + poster.summary!.split("\n").length * poster.summaryLine <= 1060, "leave the byline clear");
 });
 
 // A site without an English edition draws no English poster (its tagline has no English).
-test("everything an English poster says is English; a Chinese one says what it always did", { skip: ENGLISH === null }, () => {
+test("a poster labels the score and scan action in the page language and keeps the same domain", { skip: ENGLISH === null }, () => {
   const base = { url: "https://example.test/items/a", kicker: "Research", title: "A small model matches big ones", summary: "It was trained on proofs it wrote.", source: "Example", date: "November 24, 2026", score: 88 };
   const english = posterText({ ...base, lang: "en" });
-  assert.ok(english.english && english.scan === "Scan to read" && english.score === "Top Pick · AI score 88" && english.footer.startsWith(`${SITE.name} · `));
+  assert.ok(english.english && english.scan === "Scan to read" && english.score === "Top Pick · AI score 88");
   assert.doesNotMatch(JSON.stringify(english), /[\u3400-\u9fff]/, "no Chinese anywhere on it");
   const chinese = posterText({ ...base, kicker: "研究", title: "小模型追平大模型", summary: "它用自己写的证明训练。" });
-  assert.deepEqual([chinese.english, chinese.scan, chinese.score, chinese.footer], [false, "长按识别二维码", "精选 · 88 分", `${SITE.name} · ${SITE.tagline}`]);
+  assert.deepEqual([chinese.english, chinese.scan, chinese.score], [false, "扫码查看详情", "精选 · 88 分"]);
+  assert.ok(chinese.host && chinese.host === english.host);
 });
 
 test("without added fonts, share images and posters keep their cache keys", { skip: FALLBACK_FONTS.length > 0 }, () => {

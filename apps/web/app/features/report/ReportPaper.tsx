@@ -21,6 +21,7 @@ import { SourceAvatar } from "../../components/ui/SourceAvatar";
 import { Halftone } from "./Halftone";
 import { Nameplate } from "./Nameplate";
 import { IssueDots } from "./IssueDots";
+import { ReportShare } from "./ReportShare";
 import { Picture } from "../../components/ui/Picture";
 import { formatCount, monthDay } from "../../lib/format.ts";
 import { EDITION, MOTTO, dailyWindowLabel, dateLine, dateMark, headline, kindName, metricItems, neighbourLabel, reportPath, shortDay } from "./format";
@@ -36,7 +37,7 @@ const LINK = "inline-flex min-h-7 items-center gap-0.5 font-medium transition-co
 /** What comes before `noun` at the end of `phrase` ("往期 AI " of "往期 AI 周报"), so the kind's name is its own text. */
 const before = (phrase: string, noun: string) => phrase.slice(0, -noun.length);
 
-function Masthead({ report, index, quiet }: { report: ReportDetail; index: ReportNavigationEntry[]; quiet: boolean }) {
+function Masthead({ report, index, quiet, issueTitle }: { report: ReportDetail; issueTitle?: string; index: ReportNavigationEntry[]; quiet: boolean }) {
   const locale = useLocale();
   const t = useT();
   const mark = dateMark(report.kind, report.key, locale);
@@ -46,7 +47,10 @@ function Masthead({ report, index, quiet }: { report: ReportDetail; index: Repor
       <div className="flex items-center justify-between gap-4 text-ui-caption text-ink-4">
         <span className="num">{dateLine(report.kind, report.key, locale)}</span>
         <span className={`hidden ${t("tracking-[0.3em]", "uppercase tracking-[0.08em]")} @[640px]:inline`}>{t(MOTTO[report.kind])}</span>
-        <span>{t(EDITION[report.kind])}</span>
+        <div className="flex items-center gap-3">
+          <span>{t(EDITION[report.kind])}</span>
+          <div className="hidden lg:block"><ReportShare report={report} /></div>
+        </div>
       </div>
 
       <div className="flex items-stretch justify-between gap-5 py-6 @[880px]:gap-10 @[880px]:py-8">
@@ -54,7 +58,7 @@ function Masthead({ report, index, quiet }: { report: ReportDetail; index: Repor
           <h1 id="report-start" className="scroll-mt-[calc(var(--bar-h)+1.5rem)]">
             <span className="sr-only">
               {/* What the issue is searched by, as its title says, with its full date. */}
-              {t(SEO_TITLES.latestReport(report.kind, dateLine(report.kind, report.key)), (ENGLISH?.seoTitles ?? SEO_TITLES).latestReport(report.kind, dateLine(report.kind, report.key, locale)))}
+              {issueTitle ?? t(SEO_TITLES.latestReport(report.kind, dateLine(report.kind, report.key)), (ENGLISH?.seoTitles ?? SEO_TITLES).latestReport(report.kind, dateLine(report.kind, report.key, locale)))}
             </span>
           </h1>
           <Nameplate which={report.kind} className="block h-[44px] w-auto @[520px]:h-[58px] @[880px]:h-[74px] @[1040px]:h-[84px]" />
@@ -520,7 +524,7 @@ export function reportOutline(report: ReportDetail, locale: Locale): OutlineEntr
   ];
 }
 
-export function ReportPaper({ report, index }: { report: ReportDetail; index: ReportNavigationEntry[] }) {
+export function ReportPaper({ report, index, issueTitle }: { report: ReportDetail; issueTitle?: string; index: ReportNavigationEntry[] }) {
   const locale = useLocale();
   const t = useT();
   const daily = report.kind === "daily";
@@ -540,7 +544,7 @@ export function ReportPaper({ report, index }: { report: ReportDetail; index: Re
   return (
     <Linked.Provider value={linked}>
     <article className="@container [overflow-wrap:anywhere]">
-      <Masthead report={report} index={index} quiet={quiet} />
+      <Masthead report={report} index={index} quiet={quiet} issueTitle={issueTitle} />
       {quiet ? (
         report.lead && <QuietFront lead={report.lead} />
       ) : (
@@ -593,8 +597,7 @@ export function ReportPaper({ report, index }: { report: ReportDetail; index: Re
       <Neighbours report={report} index={index} />
       {!daily && <History report={report} index={index} />}
       <footer className="py-10 text-center">
-        <div className={`text-ui-label font-semibold ${t("tracking-[0.6em]", "uppercase tracking-[0.08em]")} text-ink-4`}>{t("（本期完）", "— End of issue —")}</div>
-        <p className="mt-3 text-ui-caption text-ink-4">
+        <p className="text-ui-caption text-ink-4">
           {t(
             <>{`${SITE.name} `}{REPORT_NAMES[report.kind]}根据公开报道自动{daily ? "整理" : "汇总"}，每条都附原文 ·{" "}</>,
             <>{`${SITE.name} ${kindName(report.kind, locale)} is ${daily ? "compiled" : "summarized"} automatically from public reporting, with every item linked to its source · `}</>,

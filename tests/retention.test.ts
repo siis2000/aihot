@@ -3,7 +3,7 @@ import "./setup.ts";
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { closeDb, sql } from "@aihot/backend/db";
-import { mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { upsertMaterial } from "@aihot/backend/content/materials";
@@ -29,6 +29,8 @@ test("housekeeping expires operational history, 3d collection receipts, and >30d
   const [story] = await sql`INSERT INTO stories (public_id,title) VALUES (gen_random_uuid(),'heat') RETURNING id`;
   await sql`INSERT INTO story_heat_hourly (story_id,hour,heat,participants) VALUES
     (${story.id},${ago(31)},2,2), (${story.id},${ago(30)},1,1)`;
+  await sql`INSERT INTO story_heat_samples (story_id,sampled_at,heat,participants) VALUES
+    (${story.id},${ago(7)},2,2), (${story.id},${ago(6)},1,1)`;
   await sql`INSERT INTO receipts (logical_key,service,purpose,status,response,received_at) VALUES
     ('cold','jina','source_listing','received','{"body":"cold"}',${ago(4)}),
     ('warm','jina','source_listing','received','{"body":"warm"}',${ago(3)})`;
@@ -54,6 +56,7 @@ test("housekeeping expires operational history, 3d collection receipts, and >30d
   assert.equal(first.deletedFetchRuns, 3);
   assert.equal(first.deletedIngestEvents, 5001);
   assert.equal(first.deletedStoryHeat, 1);
+  assert.equal(first.deletedHeatSamples, 1);
   assert.equal(first.prunedReceiptPayloads, 1);
   assert.equal(first.prunedHotSignalPayloads, 2);
   assert.equal(first.compactedDeliveryPayloads, 1);
@@ -62,6 +65,7 @@ test("housekeeping expires operational history, 3d collection receipts, and >30d
   assert.deepEqual((await sql`SELECT detail FROM fetch_runs ORDER BY id`).map(r => r.detail.n), [1,3,8,5,6]);
   assert.deepEqual((await sql`SELECT client FROM ingest_events`).map(r => r.client), ["keep"]);
   assert.deepEqual((await sql`SELECT hour FROM story_heat_hourly`).map(r => r.hour), [ago(30)]);
+  assert.deepEqual((await sql`SELECT sampled_at FROM story_heat_samples`).map(r => r.sampled_at), [ago(6)]);
   assert.deepEqual((await sql`SELECT response FROM receipts ORDER BY logical_key`).map(r => r.response),
     [{ _archived: true }, { body: "warm" }]);
   assert.deepEqual((await sql`SELECT payload FROM deliveries ORDER BY dedupe_key`).map(r => r.payload),
@@ -132,18 +136,31 @@ test("pruneDerivedCache removes expired files and evicts oldest cache groups abo
       const mtime = new Date(t - ageHours * 3600_000);
       await utimes(file, mtime, mtime);
     };
+    await mkdir(path.join(root, "nested"));
+    await put("nested/at-limit", 5, 168);
+    await put("nested/refreshed", 5, 200);
+    await put("nested/refreshed.etag", 5, 1);
+    await put("nested/refreshed.prepared", 5, 200);
+    await put("nested/expired", 5, 169);
     // Expired entry (> 7d) with sidecar
     await put("old", 100, 200);
     await put("old.type", 10, 200);
-    // Live entries within 7d; total 620 bytes > 350 cap -> oldest live group ("mid" + sidecar) evicts first.
+    // The boundary and recently refreshed group survive an exact 640-byte budget.
     await put("mid", 300, 48);
     await put("mid.type", 10, 48);
     await put("fresh", 300, 2);
     await put("fresh.type", 10, 2);
 
-    const removed = await pruneDerivedCache([root], { maxAgeMs: 7 * 86_400_000, maxBytes: 350, now: t });
-    assert.equal(removed, 4, "expired group and oldest over-cap group both remove with sidecars");
-    assert.deepEqual((await readdir(root)).sort(), ["fresh", "fresh.type"]);
+    const prune = (maxBytes: number) => pruneDerivedCache([path.join(root, "missing"), root], {
+      maxAgeMs: 7 * 86_400_000, maxBytes, now: t,
+    });
+    assert.equal(await prune(640), 3);
+    const nested = () => readdir(path.join(root, "nested")).then((entries) => entries.sort());
+    assert.deepEqual(await nested(), ["at-limit", "refreshed", "refreshed.etag", "refreshed.prepared"]);
+    assert.equal(await prune(350), 3, "oldest live entries evict in order across subdirectories");
+    assert.deepEqual((await readdir(root)).sort(), ["fresh", "fresh.type", "nested"]);
+    assert.deepEqual(await nested(), ["refreshed", "refreshed.etag", "refreshed.prepared"]);
+    assert.equal(await prune(350), 0);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

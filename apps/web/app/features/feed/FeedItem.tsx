@@ -9,7 +9,7 @@ import type { GroupInfo, GroupReport, FeedItemSummary, TimelineFilters } from "@
 import { categoryLabel, displayTagIn } from "@aihot/contracts/taxonomy";
 import { ITEM_COPY } from "@aihot/site";
 import { ENGLISH } from "@aihot/contracts/english";
-import { SameEventBadge, SelectedBadge } from "../../components/ui/Badge";
+import { SelectedBadge } from "../../components/ui/Badge";
 import { ScoreLabel } from "../../components/ui/Score";
 import { beijingTime } from "@aihot/contracts/time";
 import { MediaThumbs, SourceLine, StarButton, readTone } from "./parts";
@@ -33,11 +33,13 @@ export interface FeedItemProps {
   tagTopics?: Record<string, string>;
   /** Current topic page's slug, so cards there do not repeat a self-link tag. */
   currentTopicSlug?: string;
+  /** Show the fields that matched the reader's filters before other tags. */
+  fields?: string[];
   /** The time the item sits at in its list; phones show it in the source line (desktop: on the rail). */
   at?: string;
 }
 
-export const FeedItem = memo(function FeedItem({ item, group, developments, filters, read = false, onOpen, showTags = false, tagTopics, currentTopicSlug, at }: FeedItemProps) {
+export const FeedItem = memo(function FeedItem({ item, group, developments, filters, read = false, onOpen, showTags = false, tagTopics, currentTopicSlug, fields, at }: FeedItemProps) {
   const t = useT();
   const locale = useLocale();
   const isX = item.channel === "x" && !!item.x;
@@ -46,8 +48,9 @@ export const FeedItem = memo(function FeedItem({ item, group, developments, filt
     onOpen?.(item.id);
   };
   const folds = showsSources(group) || !!developments?.length;
+  const match = (tag: string) => Number(fields?.includes(tagTopics?.[tag] ?? ""));
   const tags = showTags
-    ? item.tags
+    ? (fields?.length ? [...item.tags].sort((a, b) => match(b) - match(a)) : item.tags)
         .flatMap((tag) => {
           if (currentTopicSlug && tagTopics?.[tag] === currentTopicSlug) return [];
           const label = displayTagIn(tag, locale);
@@ -68,9 +71,9 @@ export const FeedItem = memo(function FeedItem({ item, group, developments, filt
           </time>
         )}
         {/* Every pick wears its badge, also in lists made only of picks (精选, a topic): the card looks the same wherever it appears. */}
-        {item.selected && (
+        {item.selected && !item.sameEvent && (
           <span className="hidden lg:inline-flex">
-            {item.sameEvent ? <SameEventBadge /> : <SelectedBadge />}
+            <SelectedBadge />
           </span>
         )}
         <span className="ml-auto flex shrink-0 items-center gap-1 pl-2 lg:gap-1.5">

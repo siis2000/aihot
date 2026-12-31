@@ -10,10 +10,10 @@ import { localizePath } from "@aihot/contracts/reader-pages";
 import type {
   ChangelogResponse, FeedItemSummary, GroupReport, GroupReportsResponse, HotEntryView, HotParticipant, HotResponse, HotStripEntry, ItemAvailability,
   PoolResponse, SearchSuggestions, SiteItemDetail, SiteStats, SourceRef, StoriesArchiveResponse, StoryArchiveEntry, StoryDetail, StoryFollowupsResponse, StoryReportView, TimelineResponse,
-  TopicGroup, TopicLink, TopicPage, TopicSummary, TopicsResponse,
+  TopicGroup, TopicLink, TopicPage, TopicSummary, TopicsResponse, TopicHistory, TopicActivity,
 } from "@aihot/contracts/site";
 import {
-  REPORT_NAMES_EN, type ReportCitation, type ReportDetail, type ReportIndexResponse, type ReportKind, type ReportLatestPage, type ReportNavigationResponse,
+  reportIssueName, REPORT_NAMES_EN, type ReportCitation, type ReportDetail, type ReportIndexResponse, type ReportKind, type ReportLatestPage, type ReportNavigationResponse,
 } from "@aihot/contracts/reports";
 import { ENGLISH, HAN, needsEnglish } from "@aihot/contracts/english";
 
@@ -222,6 +222,10 @@ export async function inEnglish<T>(value: T, overlay: Overlay<T>): Promise<T> {
 const source = <S extends SourceRef>(s: S, c: Copy): S => ({ ...s, name: c.one("name", s.name) });
 const participant = (p: HotParticipant, c: Copy): HotParticipant => ({ ...p, name: c.one("name", p.name) });
 const topicLink = <L extends TopicLink>(t: L): L => ({ ...t, name: topicName(t.slug, t.name, "en") });
+// A profile can have a shorter English name than its parent topic (OpenAI vs OpenAI / ChatGPT).
+// Resolve Chinese names from the glossary before gathering translations, even on a cold page.
+const historyName = (slug: string, name: string) => needsEnglish(name) ? topicName(slug, name, "en") : name;
+const historyLink = (t: TopicLink) => ({ ...t, name: historyName(t.slug, t.name) });
 const topicGroup = (g: TopicGroup): TopicGroup => ({ ...g, ...(TOPIC_GROUP_EN[g.key] ?? {}) });
 
 export function feedItem(it: FeedItemSummary, c: Copy): FeedItemSummary {
@@ -262,7 +266,7 @@ export const timeline: Overlay<TimelineResponse> = (r, c) => ({
   hot: r.hot && r.hot.map((h) => hotStrip(h, c)),
 });
 
-export const pool: Overlay<PoolResponse> = (r, c) => ({ ...r, items: r.items.map((it) => feedItem(it, c)) });
+export const pool: Overlay<PoolResponse> = (r, c) => ({ ...r, ...(r.historyTopic ? { historyTopic: historyLink(r.historyTopic) } : {}), items: r.items.map((it) => feedItem(it, c)) });
 
 /**
  * An article page in English. Its body is the original (the route asks for it); the Chinese translation is not
@@ -314,7 +318,7 @@ const hotEntry = (e: HotEntryView, c: Copy): HotEntryView => {
 /** Over the hot ranking with its texts whole (loadHot without clipping): the clip comes after, in the shown language. */
 export const hot: Overlay<HotResponse> = (r, c) => ({ ...r, entries: r.entries.map((e) => hotEntry(e, c)) });
 
-const storyReport = (r: StoryReportView, c: Copy): StoryReportView => {
+export const storyReport = (r: StoryReportView, c: Copy): StoryReportView => {
   const [title, summary] = c.all([["headline", r.title], ["text", r.summary]], r.id);
   return { ...r, title, summary, source: source(r.source, c) };
 };
@@ -357,7 +361,7 @@ const citation = (x: ReportCitation, c: Copy): ReportCitation => {
 /** The issue's own name: a daily's, or the composer's for a weekly or monthly without a headline of its own. */
 function issueTitle(r: ReportDetail, c: Copy): string {
   if (r.kind === "daily") return `${withSubject(REPORT_NAMES_EN.daily)} · ${r.key}`;
-  const composed = `${SITE.name} ${r.kind === "weekly" ? "周报" : "月报"} · ${r.key}`;
+  const composed = reportIssueName(SITE.name, r.kind, r.key);
   return r.title === composed ? `${SITE.name} ${REPORT_NAMES_EN[r.kind]} · ${r.key}` : c.one("headline", r.title);
 }
 
@@ -447,8 +451,14 @@ export const reportLatest: Overlay<ReportLatestPage> = async (r, c) => ({
   report: r.report && await report(r.report, c),
 });
 
+const historyCard = everyText<NonNullable<TopicSummary["history"]>>({ keep: ["aliases", "type"], names: ["name"] });
+const historyCopy = everyText<TopicHistory>({ keep: ["url", "slug", "id"], names: ["name", "source"] });
+export const topicHistory = (h: TopicHistory, c: Copy) => historyCopy({ ...h, related: h.related.map(historyLink) }, c);
+export const topicActivity = everyText<TopicActivity>({ keep: ["kind", "id"], names: ["source"] });
+
 const topicSummary = <S extends TopicSummary>(t: S, c: Copy): S => ({
   ...topicLink(t),
+  ...(t.history ? { history: historyCard({ ...t.history, name: historyName(t.slug, t.history.name) }, c) } : {}),
   definition: topicDefinition(t.slug, t.definition, "en"),
   brand: t.brand && !t.brand.src ? { ...t.brand, monogram: monogramOf(topicName(t.slug, t.name, "en")) } : t.brand,
   latest: t.latest && { ...t.latest, title: c.one("headline", t.latest.title, t.latest.id) },
@@ -458,6 +468,7 @@ export const topics: Overlay<TopicsResponse> = (r, c) => ({ groups: r.groups.map
 
 export const topicPage: Overlay<TopicPage> = (r, c) => ({
   ...r,
+  ...(r.history ? { history: topicHistory(r.history, c) } : {}),
   topic: { ...topicSummary(r.topic, c), groupName: TOPIC_GROUP_EN[r.topic.group]?.name ?? r.topic.groupName },
   items: r.items.map((it) => feedItem(it, c)),
   ...(r.rows ? { rows: r.rows.map((row) => (row.developments ? { ...row, developments: row.developments.map((d) => groupReport(d, c)) } : row)) } : {}),
@@ -737,7 +748,7 @@ export async function storiesArchiveLastPageEn(now?: Date): Promise<number> {
 export function reportAtomicTexts(r: ReportDetail): Array<string | null | undefined> {
   const texts: Array<string | null | undefined> = [];
   if (r.kind !== "daily") {
-    const defaultTitle = `${SITE.name} ${r.kind === "weekly" ? "周报" : "月报"} · ${r.key}`;
+    const defaultTitle = reportIssueName(SITE.name, r.kind, r.key);
     if (r.title !== defaultTitle) texts.push(r.title);
   }
   if (r.kind === "daily") {

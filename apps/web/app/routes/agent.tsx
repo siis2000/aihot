@@ -3,23 +3,23 @@ import { useEffect, useState } from "react";
 import { useLoaderData, useSearchParams } from "react-router";
 import type { Route } from "./+types/agent";
 import { PUBLIC_INTERFACE_VERSION } from "@aihot/contracts/http-policy";
-import { SEO_TITLES, SITE, withSubject } from "@aihot/site";
+import { SEO_TITLES, SITE, subjectAfter, withSubject } from "@aihot/site";
 import { ENGLISH } from "@aihot/contracts/english";
 import { cachedPage } from "../lib/api.server";
 import { isCrawlerUserAgent } from "../lib/hydration";
 import { pageReuse } from "../lib/page-reuse";
 import { breadcrumbLd, listPath, pageMeta, siteUrl } from "../lib/seo";
 import { IconArrowUpRight, IconCode, IconPlug, IconRss } from "../components/icons";
-import { Kicker } from "../components/ui/Kicker";
+import { ShareButton } from "../components/ui/ShareButton";
 import { AsideCard, MoreLink, ReadingLayout } from "../components/ui/Page";
 import { AGENT_PARTS, GUIDE_CLIENTS, TAG } from "../features/agent/module-parts";
-import { ApiPanel, McpPanel, mcpToolCount, RssPanel } from "../features/agent/panels";
+import { ApiPanel, FEEDS, McpPanel, mcpToolCount, RssPanel } from "../features/agent/panels";
 import type { AgentTrack } from "../modules";
 import { PhoneBar } from "../components/shell/PhoneBar";
 import type { Screen } from "../components/shell/screens";
 import { useNavigate } from "../lib/link";
 import { scrollBehavior, useSwapped } from "../lib/motion";
-import { L, localeOf, localizePath, shownIn, translator, useLocale, useT, type Locale, type Text } from "../lib/i18n";
+import { feedPath, L, localeOf, localizePath, shownIn, translator, useLocale, useT, type Locale, type Text } from "../lib/i18n";
 
 export const handle: Screen = { tab: "me", name: L("Agent 接入", "For Agents") };
 
@@ -30,9 +30,9 @@ const V = PUBLIC_INTERFACE_VERSION;
 /** The ways in, the modules' first. The chooser's cards are the tabs: `?tab=` (the first is the default and not written). */
 const TRACKS: AgentTrack[] = [
   ...AGENT_PARTS.flatMap((p) => p.tracks ?? []),
-  { key: "mcp", name: "MCP", short: "MCP", pitch: L(`填一个地址，多出 ${mcpToolCount()} 个工具`, `Add one URL, get ${mcpToolCount()} new tools`), fit: L("Claude 桌面版、Cursor 等远程 MCP 客户端", "Claude Desktop, Cursor and other remote MCP clients"), icon: IconPlug, Panel: McpPanel },
-  { key: "rss", name: "RSS", short: "RSS", pitch: L("复制地址，用阅读器订阅", "Copy a feed URL into your reader"), fit: L("Reeder、Folo、Inoreader、n8n", "Reeder, Folo, Inoreader, n8n"), icon: IconRss, Panel: RssPanel },
-  { key: "api", name: "REST API", short: "API", pitch: L("匿名 GET，自己写程序取数", "Anonymous GET requests from your own code"), fit: L("脚本、机器人、小程序、看板", "Scripts, bots, mini apps, dashboards"), icon: IconCode, Panel: ApiPanel, anchors: ["agent-api-recovery"] },
+  { key: "mcp", name: "MCP", pitch: L(`填一个地址，多出 ${mcpToolCount()} 个工具`, `Add one URL, get ${mcpToolCount()} new tools`), fit: L("Claude 桌面版、Cursor 等远程 MCP 客户端", "Claude Desktop, Cursor and other remote MCP clients"), icon: IconPlug, Panel: McpPanel },
+  { key: "rss", name: "RSS", pitch: L("复制地址，用阅读器订阅", "Copy a feed URL into your reader"), fit: L("Reeder、Folo、Inoreader、n8n", "Reeder, Folo, Inoreader, n8n"), icon: IconRss, Panel: RssPanel },
+  { key: "api", name: "REST API", pitch: L("匿名 GET，自己写程序取数", "Anonymous GET requests from your own code"), fit: L("脚本、机器人、小程序、看板", "Scripts, bots, mini apps, dashboards"), icon: IconCode, Panel: ApiPanel, anchors: ["agent-api-recovery"] },
 ];
 const FIRST = TRACKS[0]!.key;
 const tabKey = (key: string | null) => key && TRACKS.some(w => w.key === key) ? key : FIRST;
@@ -82,35 +82,35 @@ function tabMeta(tab: string, track: AgentTrack | undefined, locale: Locale): { 
     return {
       title,
       description: t(
-        `把 ${SITE.name} 接进你的 Agent：${TRACKS.map((w) => w.name).join("、")} ${WAYS.zh}种方式，匿名只读，无需 API Key，一分钟接好。`,
-        `Plug ${SITE.name} into your agent: ${namesEn(TRACKS.map((w) => w.name))}, ${WAYS.en} ways in. Anonymous and read-only, no API key, set up in a minute.`,
+        `把 ${SITE.name} 接进你的 Agent：${TRACKS.map((w) => w.name).join("、")} ${WAYS.zh}种方式，匿名只读，无需 API Key。`,
+        `Plug ${SITE.name} into your agent: ${namesEn(TRACKS.map((w) => w.name))}, ${WAYS.en} ways in. Anonymous and read-only, no API key.`,
       ),
     };
   }
   if (tab === "mcp") {
     return {
-      title: t(`${withSubject("新闻")} MCP 服务：接入 Claude、Cursor 等客户端`, `${SITE.subject} News MCP Server: Connect Claude, Cursor and Other Clients`),
+      title: t(`${withSubject("新闻")} MCP 服务器｜Claude Code、Codex 和 Cursor 配置`, `${SITE.subject} News MCP Server for Claude Code, Codex and Cursor`),
       description: t(
-        `免费接入 ${SITE.name} 远程 MCP 服务（${mcpToolCount()} 个工具）：支持 Claude 桌面版、Cursor 等客户端，匿名只读、无需 API Key，实时获取${withSubject("精选")}、热点与日报。`,
-        `Connect to ${SITE.name}'s remote MCP server for free (${mcpToolCount()} tools): works with Claude Desktop, Cursor and other clients. Anonymous and read-only, no API key. Get ${SITE.subject} top picks, trending stories and the ${SITE.subject} Daily as they happen.`,
+        `复制 ${SITE.name} 的远程 MCP 地址或安装命令，即可在客户端${subjectAfter("查询", "精选")}、热点与日报。提供 ${mcpToolCount()} 个只读工具，无需 API Key。`,
+        `Copy the setup command or JSON config for ${SITE.name} to read ${SITE.subject} news, trending stories and reports from your agent. No API key required.`,
       ),
     };
   }
   if (tab === "rss") {
     return {
-      title: t(`${withSubject("新闻")} RSS 订阅：精选、全部动态与日报 Feed`, `${SITE.subject} News RSS Feeds: Top Picks, All ${SITE.subject} News and ${SITE.subject} Daily`),
+      title: t(`${withSubject("新闻")} RSS 订阅源｜精选、全部动态、日报、周报与月报`, `${SITE.subject} News RSS Feeds and Daily, Weekly and Monthly Reports`),
       description: t(
-        `订阅 ${SITE.name} 的${withSubject("资讯")} RSS（精选、全部动态、日报、周报、月报）：支持 Reeder、Folo、Inoreader、n8n，免费匿名订阅，无需注册。`,
-        `Subscribe to ${SITE.name}'s ${SITE.subject} news via RSS (top picks, all news, and the daily, weekly and monthly reports): works with Reeder, Folo, Inoreader and n8n. Free and anonymous, no sign-up.`,
+        `复制 ${SITE.name} 的 RSS 地址，${subjectAfter("按分类订阅", "新闻")}摘要或全文，也可单独订阅全部动态和日、周、月报。支持 Reeder、Folo、Inoreader 和 n8n，无需注册。`,
+        `Copy ${SITE.name} RSS feeds for ${SITE.subject} headlines, summaries, full text where available and scheduled reports. Subscribe by category or get all news. No sign-up.`,
       ),
     };
   }
   if (tab === "api") {
     return {
-      title: t(`${withSubject("新闻")}免费 REST API 与 OpenAPI 文档`, `Free ${SITE.subject} News REST API and OpenAPI Docs`),
+      title: t(`${subjectAfter("免费", "新闻")} API｜REST 接口文档与调用示例`, `Free ${SITE.subject} News API with REST Examples and OpenAPI Docs`),
       description: t(
-        `${SITE.name} 公开只读 REST API（v${V}）：匿名 GET 请求，无需 API Key，提供${withSubject("精选动态")}、全文搜索、热点与日报 JSON 接口及 OpenAPI 3.1 定义。`,
-        `${SITE.name}'s public read-only REST API (v${V}): anonymous GET requests, no API key. JSON endpoints for ${SITE.subject} top picks, full-text search, trending stories and daily reports, plus an OpenAPI 3.1 definition.`,
+        `通过 ${SITE.name} 的 /api/v1 ${subjectAfter("获取", "新闻")}、搜索结果、热点与日、周、月报。提供 JSON 接口、curl 示例和 OpenAPI 3.1 文档，无需 API Key。`,
+        `Fetch ${SITE.subject} news, search results, trending stories and reports from ${SITE.name} as JSON. Includes curl examples and OpenAPI 3.1 docs. No API key required.`,
       ),
     };
   }
@@ -129,6 +129,7 @@ export function meta({ location }: Route.MetaArgs) {
   const track = TRACKS.find((w) => w.key === tab);
   const path = listPath("/agent", { tab: tab !== FIRST ? tab : null });
   const copy = tabMeta(tab, track, locale);
+  const base = siteUrl();
   return pageMeta({
     locale,
     title: copy.title,
@@ -137,11 +138,30 @@ export function meta({ location }: Route.MetaArgs) {
     markdown: "/api/v1/agent",
     markdownEn: "/api/v1/agent?lang=en",
     image: "/og/pages/agent.png",
-    jsonLd: breadcrumbLd([
-      { name: SITE.name, path: "/" },
-      { name: t("Agent 接入", "For Agents"), path: "/agent" },
-      ...(tab !== FIRST && track ? [{ name: track.name, path }] : []),
-    ], locale),
+    jsonLd: [
+      {
+        "@type": tab === "rss" ? "CollectionPage" : "WebPage",
+        name: copy.title,
+        description: copy.description,
+        url: base + localizePath(path, locale),
+        inLanguage: t(SITE.locale, "en"),
+        isPartOf: { "@id": base + localizePath("/", locale) + "#website" },
+        ...(tab === "rss" ? {
+          mainEntity: {
+            "@type": "ItemList",
+            numberOfItems: FEEDS.length,
+            itemListElement: FEEDS.map((f, i) => ({
+              "@type": "ListItem", position: i + 1, name: t(f.name), url: base + feedPath(f.path, locale),
+            })),
+          },
+        } : {}),
+      },
+      breadcrumbLd([
+        { name: SITE.name, path: "/" },
+        { name: t("Agent 接入", "For Agents"), path: "/agent" },
+        ...(tab !== FIRST && track ? [{ name: track.name, path }] : []),
+      ], locale),
+    ],
   });
 }
 
@@ -201,6 +221,7 @@ export default function AgentPage() {
   const here = (to: string) => localizePath(to, locale);
   const track = TRACKS.find((w) => w.key === tab);
 
+  const share = { title: tabMeta(tab, track, locale).title, path: hrefOf(tab) };
   const chip = "inline-flex h-7 items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 text-ui-caption text-ink-3";
   const aside = (
     <>
@@ -252,19 +273,21 @@ export default function AgentPage() {
 
   return (
     <>
-    <PhoneBar back={{ to: "/more", label: L("我的", "Me") }} title={t("Agent 接入", "For Agents")} />
+    <PhoneBar back={{ to: "/more", label: L("我的", "Me") }} title={t("Agent 接入", "For Agents")} actions={<ShareButton {...share} iconOnly />} />
     <ReadingLayout aside={aside}>
       <header className="lg:pt-5">
-        <Kicker>{t("AGENT 接入", "For Agents")}</Kicker>
-        <h1 data-page-title="" className="mt-4 text-ui-title-4 font-semibold leading-[1.3] text-ink sm:text-ui-title-6">{t(`把 ${SITE.name} 接进你的 Agent`, `Plug ${SITE.name} into your agent`)}</h1>
-        <p className="mt-3 max-w-[40em] text-ui-body leading-[1.8] text-ink-3">{t(`${TRACKS.map((w) => w.short).join("、")} ${WAYS.zh}种方式读的是同一份数据：精选、热点、日报、周报和月报，按你用的工具选一种就行。全部匿名只读，不用注册，也不用 API Key。`, `${namesEn(TRACKS.map((w) => w.short))}: ${WAYS.en} ways to read the same data, from top picks and trending stories to the daily, weekly and monthly reports. Pick whichever suits the tools you use. All anonymous and read-only: no sign-up, no API key.`)}</p>
+        <div className="flex items-center justify-between gap-3">
+          <h1 data-page-title="" className="text-ui-title-4 font-semibold leading-[1.3] text-ink sm:text-ui-title-6">{t(`把 ${SITE.name} 接进你的 Agent`, `Plug ${SITE.name} into your agent`)}</h1>
+          <ShareButton {...share} className="hidden lg:block" />
+        </div>
+        <p className="mt-3 text-ui-body leading-[1.8] text-ink-3">{t("可读取精选、热点、日报、周报和月报。", "Read top picks, trending stories, and daily, weekly and monthly reports.")}</p>
         <div className="mt-4 flex flex-wrap items-center gap-2">
           <span className={`${chip} ${healthy ? "text-ok" : "text-hot"}`}>
             <span className={`size-1.5 rounded-full ${healthy ? "bg-ok" : "bg-hot"}`} aria-hidden="true" />
             {healthy ? t("服务正常", "Service OK") : t("服务异常", "Service issues")}
           </span>
           <span className={chip}>{t("版本 ", "Version ")}<span className="mono text-ink-2">{V}</span></span>
-          <span className={chip}>{t("匿名只读 · 无需 Key", "Anonymous, read-only · No API key needed")}</span>
+          <span className={chip}>{t("匿名只读 · 无需 API Key", "Anonymous, read-only · No API key needed")}</span>
         </div>
       </header>
 
@@ -287,11 +310,8 @@ export default function AgentPage() {
               }}
               className={`press group flex flex-col rounded-card border p-3.5 sm:p-4 ${on ? "border-accent/50 bg-accent-softer shadow-[inset_0_0_0_1px_var(--accent)]" : "border-line bg-surface shadow-[var(--shadow-card)] hover:border-line-strong hover:shadow-[var(--shadow-card-hover)]"}`}
             >
-              <span className="flex items-center justify-between gap-2">
-                <span className={`grid size-9 place-items-center rounded-control transition-colors ${on ? "bg-accent text-accent-contrast" : "bg-bg-sunk text-ink-3 group-hover:text-ink"}`}>
-                  <w.icon size={18} />
-                </span>
-                {w.badge && <span className="inline-flex h-[18px] items-center rounded-full bg-accent-soft px-2 text-ui-caption-sm font-medium text-accent">{t(w.badge)}</span>}
+              <span className={`grid size-9 place-items-center rounded-control transition-colors ${on ? "bg-accent text-accent-contrast" : "bg-bg-sunk text-ink-3 group-hover:text-ink"}`}>
+                <w.icon size={18} />
               </span>
               <span className="mt-3 text-ui-body-plus font-semibold text-ink">{w.name}</span>
               <span className="mt-1 text-ui-label leading-snug text-ink-2">{t(w.pitch)}</span>

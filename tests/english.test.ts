@@ -13,6 +13,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { after, before, test } from "node:test";
 import { ENGLISH } from "@aihot/contracts/english";
+import type { PoolResponse, TopicPage } from "@aihot/contracts/site";
 import { MCP_TOOL_NAMES } from "@aihot/contracts/mcp";
 import { beijingDate } from "@aihot/contracts/time";
 import { dispatchLocalCacheInvalidation } from "@aihot/backend/lib/cache-notify";
@@ -23,7 +24,7 @@ import { ENGLISH_DEMAND_DAILY_CALL_LIMIT, translateEnglish, translateEnglishDema
 import { ensureQueue, getBoss, QUEUES, stopBoss } from "@aihot/backend/jobs/queue";
 import { registerContentJobs } from "@aihot/backend/jobs/content";
 import { autoReleaseUnknownReceipts } from "@aihot/backend/operations/recover";
-import { copyKey, englishOf, report as englishReport, wantedIn } from "@aihot/backend/publication/english";
+import { applyEnglish, copyKey, englishOf, pool, report as englishReport, topicPage, topics, wantedIn } from "@aihot/backend/publication/english";
 import { cardText } from "@aihot/backend/media/og";
 import { posterText } from "@aihot/backend/media/poster";
 import { loadItemOgCard, loadItemPoster } from "@aihot/backend/publication/og";
@@ -223,6 +224,34 @@ test("without an English edition there are no English answers and nothing to tra
   for (const url of ["/api/site/en/timeline", "/en/feed.xml", "/en/feed/daily.xml", "/og/en/site.png"]) assert.equal((await app.inject({ method: "GET", url })).statusCode, 404, url);
   for (const url of ["/api/v1/items?lang=en", "/api/v1/agent/hot?lang=en"]) assert.equal((await app.inject({ method: "GET", url })).statusCode, 400, `${url}: no lang to take`);
   assert.deepEqual(await translateEnglish(), { stored: 0, failed: 0, calls: 0 });
+});
+
+test("history names use the glossary before translation without sending names or search aliases to the worker", { skip: ENGLISH === null }, async () => {
+  const milestone = { date: "2024", title: "首次发布" };
+  const page: TopicPage = {
+    topic: {
+      slug: "kling", name: "可灵", group: "company", groupName: "公司", definition: "", brand: null,
+      total: 0, recent: 0, poolTotal: 0, latest: null, indexable: true,
+      history: { name: "可灵", type: "product", aliases: ["可灵视频"], first: milestone, last: milestone },
+    },
+    history: { intro: "模型简介", related: [{ slug: "video", name: "AI 视频" }, { slug: "openai", name: "OpenAI" }], events: [] },
+    items: [], modules: {}, page: 1, pageCount: 1, pageSize: 20,
+  };
+  const results: PoolResponse = {
+    historyTopic: { slug: "kling", name: "可灵" }, items: [], page: 1, pageCount: 1, total: 0, todayCount: 0, freshness: "",
+    filters: { q: "可灵", channel: "all", category: null, tag: null, tab: "time" },
+  };
+  const directory = { groups: [], topics: [page.topic] };
+  const empty = new Map<string, string>();
+  const translated = await applyEnglish(page, topicPage, empty);
+  assert.equal(translated.topic.history!.name, "Kling AI");
+  assert.deepEqual(translated.topic.history!.aliases, ["可灵视频"]);
+  assert.deepEqual(translated.history!.related.map(t => t.name), ["AI Video", "OpenAI"]);
+  assert.equal((await applyEnglish(directory, topics, empty)).topics[0]!.history!.name, "Kling AI");
+  assert.equal((await applyEnglish(results, pool, empty)).historyTopic!.name, "Kling AI");
+  assert.deepEqual(new Set((await wantedIn(page, topicPage)).keys()), new Set(["模型简介", "首次发布"]));
+  assert.equal((await wantedIn(results, pool)).size, 0);
+  assert.equal(page.topic.history!.name, "可灵");
 });
 
 test("once the worker has run, English answers carry no Chinese the site wrote, and Chinese answers are unchanged", { skip: ENGLISH === null }, async () => {
@@ -589,11 +618,11 @@ test("the English pages' share images: articles, posters, issues, events, topics
   const poster = await loadItemPoster(site.a, "en");
   assert.ok(poster!.url.endsWith(`/en/items/${site.a}`), "its poster's code opens the English page");
   assert.deepEqual(hanIn(JSON.stringify(posterText(poster!))), [], "and every word drawn on the poster is English");
-  assert.equal(posterText((await loadItemPoster(site.a))!).scan, "长按识别二维码", "the Chinese poster is as it was");
+  assert.equal(posterText((await loadItemPoster(site.a))!).scan, "扫码查看详情", "the Chinese poster uses a Chinese scan action");
   const zhCard = await loadItemOgCard(site.a);
   assert.ok(HAN.test(zhCard!.title) && !("lang" in zhCard!), "its Chinese card is as it was");
   const pages = ["/site.png", "/pages/topics.png", ...Object.keys(ENGLISH!.cards).map((name) => `/pages/${name}.png`)];
-  for (const path of [`/items/${site.a}.png`, `/posters/${site.a}.png`, "/reports/daily/2099-01-02.png", "/reports/weekly/2099-W01.png", "/reports/monthly/2099-01.png", `/stories/${site.story}.png`, "/topics/model-releases.png", ...pages]) {
+  for (const path of [`/items/${site.a}.png`, `/posters/${site.a}.png`, "/reports/daily/2099-01-02.png", "/reports/weekly/2099-W01.png", "/reports/monthly/2099-01.png", `/stories/${site.story}.png`, `/stories/posters/${site.story}.png`, "/topics/model-releases.png", ...pages]) {
     const [en, zh] = [await get(`/og/en${path}`), await get(`/og${path}`)];
     assert.equal(en.statusCode, 200, path);
     assert.equal(en.headers["content-type"], "image/png", path);
@@ -610,6 +639,9 @@ test("the English pages' share images: articles, posters, issues, events, topics
   }
   const [merged] = await sql<{ public_id: string }[]>`
     INSERT INTO stories (public_id, title, merged_into) SELECT gen_random_uuid(), ${`并入的事件${T}`}, id FROM stories WHERE public_id = ${site.story}::uuid RETURNING public_id::text`;
+  const movedPoster = await get(`/og/en/stories/posters/${merged!.public_id}.png`);
+  assert.equal(movedPoster.statusCode, 308);
+  assert.equal(movedPoster.headers.location, `/og/en/stories/posters/${site.story}.png`);
   const moved = await get(`/og/en/stories/${merged!.public_id}.png`);
   assert.equal(moved.statusCode, 308);
   assert.equal(moved.headers.location, `/og/en/stories/${site.story}.png`, "a merged event's English card leads to the English one");

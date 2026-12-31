@@ -23,7 +23,9 @@ import { loadPool } from "@aihot/backend/publication/pool";
 import { digestReports } from "@aihot/backend/publication/story-evidence";
 import { v1Items } from "@aihot/backend/publication/v1";
 import { SELECTION } from "@aihot/industry/selection";
-import { loadItemShare } from "@aihot/backend/publication/og";
+import { loadItemShare, storyPoster } from "@aihot/backend/publication/og";
+import { loadStoryShare, resolveStory } from "@aihot/backend/publication/stories";
+import { posterText } from "@aihot/backend/media/poster";
 import { buildApp } from "../apps/api/src/app.ts";
 
 const T = tag();
@@ -68,7 +70,7 @@ async function storyFor(id: string, role: "report" | "mention" = "report"): Prom
 const released = () => ({ releasedAt: new Date(Date.now() - 60_000) });
 async function get(url: string, headers: Record<string, string> = {}) {
   const res = await app.inject({ method: "GET", url, headers });
-  return { status: res.statusCode, body: res.body, etag: res.headers.etag as string | undefined };
+  return { status: res.statusCode, body: res.body, etag: res.headers.etag as string | undefined, link: String(res.headers.link) };
 }
 
 // Failure modes: a revoked score falls back to the erroneous model score, zero is treated as
@@ -158,8 +160,17 @@ test("site reading sends one language while exports retain both, including after
   await sql`UPDATE articles SET language = 'en', body_html = '<h2>Original heading</h2><p>Original full body</p>' WHERE id = ${id}`;
   await sql`INSERT INTO translations (article_id, revision, body_html, body_text, origin) VALUES (${id}, 1, '<h2>译文标题</h2><p>中文完整正文</p>', '中文完整正文', 'source')`;
   await publishArticle(id, released());
-  const normal = JSON.parse((await get(`/api/site/items/${id}`)).body);
-  const original = JSON.parse((await get(`/api/site/items/${id}/original`)).body);
+  const path = `/api/site/items/${id}`;
+  const translated = await app.inject({ url: path });
+  const source = await app.inject({ url: `${path}/original` });
+  const normal = translated.json();
+  const original = source.json();
+  assert.equal(source.headers["cache-control"], translated.headers["cache-control"]);
+  assert.match(String(translated.headers.etag), /^W\/"item-[a-f0-9]+"/);
+  assert.match(String(source.headers.etag), /^W\/"item-original-[a-f0-9]+"/);
+  const headers = { "if-none-match": String(source.headers.etag) };
+  assert.equal((await get(path, headers)).status, 200);
+  assert.equal((await get(`${path}/original`, headers)).status, 304);
   assert.equal(normal.bodyLanguage, 'zh');
   assert.equal(normal.hasTranslation, true);
   assert.equal(normal.body.original, null);
@@ -261,6 +272,70 @@ test("a withdrawn item leaves every report exit", async () => {
   assert.ok(!list.body.includes(`LEAD-${T}`), "/api/v1/dailies headlines the withdrawn title");
 });
 
+test("story posters link to the complete story and label the public overview they actually show", async () => {
+  const id = await article();
+  await publishArticle(id, released());
+  const publicId = await storyFor(id);
+  const resolved = await resolveStory(publicId);
+  assert.ok(resolved.kind === "found");
+  const story = await loadStoryShare(resolved.storyId);
+  assert.ok(story);
+  const digest = "多家媒体确认了这件事。".repeat(13);
+  const data = { ...story, digest, summary: "事件摘要内容", excerpt: { text: "报道摘录内容", itemId: id, sourceId: SOURCE, sourceName: "Test" } };
+  const poster = storyPoster(data);
+  assert.equal(poster.url, `${config.siteUrl}/story/${publicId}`);
+  const text = posterText(poster);
+  assert.match(text.kicker, /AI 综述/);
+  assert.equal(text.summary?.replaceAll("\n", ""), digest);
+  assert.equal(posterText({ ...poster, summary: digest + "未完的长句".repeat(16) }).summary?.replaceAll("\n", ""), digest);
+  assert.equal(text.source, "1 篇报道 · 1 个来源");
+  assert.equal(text.score, null);
+  assert.equal(text.scan, "扫码查看事件时间线");
+  assert.equal(storyPoster({ ...data, digest: null }).summary, data.summary);
+  const excerpt = storyPoster({ ...data, digest: null, summary: null });
+  assert.match(excerpt.kicker, /报道摘录/);
+  assert.equal(excerpt.summary, data.excerpt.text);
+  const empty = storyPoster({ ...data, digest: null, summary: null, excerpt: null });
+  assert.doesNotMatch(empty.kicker, /综述|摘要|摘录/);
+  assert.equal(empty.summary, null);
+  const english = storyPoster({ ...story, title: "News", digest: "The latest news." }, "en");
+  assert.equal(english.url, `${config.siteUrl}/en/story/${publicId}`);
+  assert.equal(posterText(english).source, "1 report · 1 source");
+  assert.equal(posterText(english).english, true);
+});
+
+test("the story poster samples direct reports in time order, excluding mentions and withdrawn updates", async () => {
+  const ids = [];
+  for (const title of ["启动内测", "首批数据公开", "正式上线", "行业简讯提及"]) {
+    const id = await article();
+    await sql`UPDATE analyses SET title_zh = ${title} WHERE article_id = ${id}`;
+    await publishArticle(id, released());
+    await sql`UPDATE publications SET published_at = now() - ${4 - ids.length} * interval '1 hour' WHERE article_id = ${id}`;
+    ids.push(id);
+  }
+  const publicId = await storyFor(ids[0]!);
+  const resolved = await resolveStory(publicId);
+  assert.ok(resolved.kind === "found");
+  for (const id of ids.slice(1)) {
+    const [fact] = await sql`INSERT INTO facts (public_id, story_id, title)
+      VALUES (${randomUUID()}, ${resolved.storyId}, ${id}) RETURNING id`;
+    await sql`INSERT INTO fact_articles (fact_id, article_id, role)
+      VALUES (${fact!.id}, ${id}, ${id === ids[3] ? "mention" : "report"})`;
+  }
+  const load = async () => (await loadStoryShare(resolved.storyId))!;
+  const share = await load();
+  assert.deepEqual(share.timeline.map(r => r.id), ids.slice(0, 3));
+  assert.deepEqual(posterText(storyPoster(share)).timeline!.points.map(r => r.text), ["启动内测", "首批数据公开", "正式上线"]);
+  const url = `/og/stories/posters/${publicId}.png`;
+  const initial = await get(url);
+  assert.equal(initial.status, 200);
+  await setVisibility(ids[1]!, { visibility: "withdrawn", reason: "test", version: 0 }, "test");
+  assert.deepEqual((await load()).timeline.map(r => r.id), [ids[0], ids[2]]);
+  const after = await get(url, { "if-none-match": initial.etag! });
+  assert.equal(after.status, 200);
+  assert.notEqual(after.etag, initial.etag);
+});
+
 test("story changes refresh share images and a withdrawal takes down only the stories citing it", async () => {
   const id = await article();
   await publishArticle(id, released());
@@ -268,6 +343,15 @@ test("story changes refresh share images and a withdrawal takes down only the st
   const other = await article();
   await publishArticle(other, released());
   const unrelated = await storyFor(other);
+  const posterUrl = `/og/stories/posters/${stories[0]}.png`;
+  const poster = await app.inject(posterUrl);
+  assert.equal(poster.statusCode, 200);
+  assert.equal(poster.headers["content-type"], "image/png");
+  assert.match(String(poster.headers["cache-control"]), /s-maxage=300,/);
+  assert.deepEqual([poster.rawPayload.readUInt32BE(16), poster.rawPayload.readUInt32BE(20)], [1080, 1440]);
+  const revalidate = () => app.inject({ url: posterUrl, headers: { "if-none-match": String(poster.headers.etag) } });
+  assert.equal((await revalidate()).statusCode, 304);
+  assert.equal((await app.inject(`/og/stories/posters/${stories[1]}.png`)).statusCode, 404, "a mention alone never makes a public poster");
   const imageUrl = `/og/stories/${stories[0]}.png`;
   const image = await app.inject({ method: "GET", url: imageUrl });
   assert.equal(image.statusCode, 200);
@@ -282,6 +366,9 @@ test("story changes refresh share images and a withdrawal takes down only the st
   assert.equal(corrected.statusCode, 200);
   assert.notEqual(corrected.headers.etag, image.headers.etag, "the earlier image validator cannot retain a corrected title");
   assert.notDeepEqual(corrected.rawPayload, image.rawPayload);
+  const changed = await revalidate();
+  assert.equal(changed.statusCode, 200);
+  assert.notEqual(changed.headers.etag, poster.headers.etag);
   for (const [index, story] of stories.entries()) {
     for (const prefix of ["/api/site/stories/", "/api/v1/stories/", "/api/v1/agent/stories/"]) {
       const response = await get(`${prefix}${story}`);
@@ -291,6 +378,7 @@ test("story changes refresh share images and a withdrawal takes down only the st
   }
 
   await setVisibility(id, { visibility: "withdrawn", reason: "test", version: 0 }, "test");
+  assert.equal((await revalidate()).statusCode, 404, "withdrawn evidence invalidates a cached poster");
   assert.equal((await get(imageUrl, { "if-none-match": String(corrected.headers.etag) })).status, 404, "the old image validator cannot bypass withdrawal");
   for (const story of stories) {
     assert.equal((await get(`/api/site/stories/${story}`)).status, 404);
@@ -552,13 +640,17 @@ test("minimal sync projection preserves snapshot fields, pagination bindings and
   assert.deepEqual(minimal.items, full.items.map(project));
   assert.ok(minimal.items.some((i: any) => i.id === id));
   for (const fields of ['default', 'minimal']) {
-    const first = JSON.parse((await get(`/api/v1/selected/snapshot?limit=1${fields === 'minimal' ? '&fields=minimal' : ''}`)).body);
+    const start = await get(`/api/v1/selected/snapshot?limit=1${fields === 'minimal' ? '&fields=minimal' : ''}`);
+    const first = JSON.parse(start.body);
+    assert.ok(start.link.includes(`</api/v1/selected/snapshot?limit=1&page=${encodeURIComponent(first.nextPage)}>; rel="next"`));
+    assert.ok(!start.link.includes("/selected/changes"));
     assert.ok(first.nextPage);
     const response = await get(`/api/v1/selected/snapshot?limit=1000&page=${encodeURIComponent(first.nextPage)}`);
     assert.equal(response.status, 200, 'continuations inherit the projection from the page token');
     const next = JSON.parse(response.body);
     assert.equal(next.fields, fields);
     assert.equal(next.cursor, first.cursor);
+    assert.ok(response.link.includes(`</api/v1/selected/changes?cursor=${encodeURIComponent(first.cursor)}>; rel="related"`));
     assert.equal(next.asOf, first.asOf);
     assert.equal(next.hasMore, false);
     assert.deepEqual([...first.items, ...next.items], fields === 'minimal' ? minimal.items : full.items);
@@ -578,6 +670,8 @@ test("minimal sync projection preserves snapshot fields, pagination bindings and
   assert.deepEqual(minimalChanges.changes, fullChanges.changes.map((c: any) => c.op === 'upsert' ? { ...c, item: project(c.item) } : c));
   assert.equal(minimalChanges.changes.find((c: any) => c.item?.id === id)?.item.title, 'Updated sync title');
   await setVisibility(id, { visibility: 'withdrawn', reason: 'sync test', version: 0 }, 'test');
+  const more = await get(`/api/v1/selected/changes?limit=1&cursor=${encodeURIComponent(minimal.cursor)}`);
+  assert.ok(more.link.includes(`</api/v1/selected/changes?limit=1&cursor=${encodeURIComponent(JSON.parse(more.body).cursor)}>; rel="next"`));
   const removed = await getChanges(minimalChanges.cursor);
   assert.ok(removed.changes.some((c: any) => c.op === 'remove' && c.id === id));
 });

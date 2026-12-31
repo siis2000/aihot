@@ -121,6 +121,7 @@ export const ENTITIES: Record<string, { name: string; displayTag: string | null;
   meituan: { name: "美团 LongCat", displayTag: null, ownerOnly: true, aliases: ["美团", "Meituan", "LongCat"], orgNames: ["美团", "Meituan", "Meituan LongCat", "美团 LongCat"], otherNames: ["龙猫LongCat（美团）", "龙猫 LongCat"] },
   sensetime: { name: "商汤 SenseTime", displayTag: null, ownerOnly: true, aliases: ["商汤", "商汤科技", "SenseTime"], orgNames: ["商汤科技", "商汤", "SenseTime"] },
   shengshu: { name: "生数科技 / Vidu", displayTag: null, ownerOnly: true, aliases: ["生数科技", "Vidu", "Shengshu"], orgNames: ["生数科技", "Shengshu"] },
+  sandai: { name: "三呆科技", displayTag: null, ownerOnly: true, aliases: ["三呆科技", "Sand.ai"], orgNames: ["三呆科技", "Sand.ai"] },
   kunlun: { name: "昆仑万维", displayTag: null, ownerOnly: true, aliases: ["昆仑万维", "Kunlun", "Skywork"], orgNames: ["昆仑万维", "Kunlun", "天工"], otherNames: ["SkyProduction"] },
   xiaohongshu: { name: "小红书技术", displayTag: null, ownerOnly: true, aliases: ["小红书", "REDtech", "Xiaohongshu"], orgNames: ["小红书", "小红书技术团队", "REDtech"] },
   jingdong: { name: "京东 JoyAI", displayTag: null, ownerOnly: true, aliases: ["京东", "JoyAI"], orgNames: ["京东", "京东科技", "JD.com", "JoyAI"] },
@@ -141,6 +142,23 @@ export const ENTITIES: Record<string, { name: string; displayTag: string | null;
   waymo: { name: "Waymo", displayTag: null, ownerOnly: true, aliases: ["Waymo"], orgNames: ["Waymo"] },
   amazon: { name: "Amazon / AWS", displayTag: null, ownerOnly: true, aliases: ["Amazon", "AWS", "亚马逊"], orgNames: ["Amazon", "AWS", "Amazon Web Services", "亚马逊"] },
   apple: { name: "Apple", displayTag: null, ownerOnly: true, aliases: ["Apple", "苹果"], orgNames: ["Apple", "苹果"] },
+};
+
+// These legacy company slugs identify individual products. When a different actor
+// is on record, a third-party article needs independent evidence of the product.
+export const PRODUCT_TOPICS: Record<string, string[]> = { cursor: ["Grok Build"], kling: [] };
+
+// Extra product names belong to topic browsing only, not to grouping or prompt identity.
+export const TOPIC_IDENTITIES: Record<string, string[]> = {
+  bytedance: ["字节", "Seedance", "Seedream", "Volcano Engine", "字节跳动火山引擎"],
+  tencent: ["混元"],
+  stepfun: ["Step Plan"],
+  "ant-group": ["inclusionAI（蚂蚁）", "inclusionAI（蚂蚁集团 Venus Team）", "Ant Group Bailing"],
+  apple: ["Apple Machine Learning Research", "Apple ML Research", "MacBook", "iPhone", "Apple Intelligence"],
+  amazon: ["Amazon Science", "Amazon Web Services team"],
+  baidu: ["百度文心团队"],
+  xiaohongshu: ["小红书 Dots 团队", "小红书 RedRSI 团队", "小红书大模型基建部（RAI Studio）"],
+  openbmb: ["面壁智能 OpenBMB", "MiniCPM-V 团队"],
 };
 
 /**
@@ -180,6 +198,9 @@ export const IDENTITY_LEXICON: ReadonlyArray<{ id: string; name: string; pattern
   { id: "apple", name: "Apple AI", patterns: [/\bapple\s?(intelligence|silicon|ai)\b|苹果(智能|\s?AI)/i] },
   { id: "amazon", name: "Amazon / AWS", patterns: [/amazon|\baws\b|亚马逊/i] },
   { id: "baidu", name: "百度文心", patterns: [/百度|baidu|文心|\bernie\s?bot\b/i] },
+  { id: "world-labs", name: "World Labs", patterns: [/\bworld\s?labs\b/i] },
+  { id: "thinking-machines", name: "Thinking Machines Lab", patterns: [/\bthinking\s?machines(?:\s+lab)?\b/i] },
+  { id: "amd", name: "AMD", patterns: [/\bAMD\b|advanced\s+micro\s+devices/i] },
 ];
 
 /** 这些域名上的文章，发布方就是对应的公司（托管平台如 GitHub、arXiv 不算）。 */
